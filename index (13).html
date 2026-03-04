@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>عيني - مساعدك البصري</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;900&display=swap');
+*{margin:0;padding:0;box-sizing:border-box;}
+:root{--deep:#04060d;--glow:#00d4ff;--glow2:#5b21b6;--warn:#ff3b3b;--ok:#00e676;--text:#dff0ff;--muted:#4a6280;}
+html,body{width:100%;height:100%;overflow:hidden;font-family:'Tajawal',Arial,sans-serif;background:#000;color:var(--text);touch-action:manipulation;}
+#video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;}
+#canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;pointer-events:none;}
+.overlay{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:28px 18px 30px;background:linear-gradient(180deg,rgba(4,6,13,.93) 0%,rgba(4,6,13,.05) 30%,rgba(4,6,13,.05) 70%,rgba(4,6,13,.96) 100%);pointer-events:none;}
+.topbar{width:100%;display:flex;align-items:center;justify-content:space-between;pointer-events:all;}
+.logo{font-size:1.5rem;font-weight:900;background:linear-gradient(135deg,var(--glow),var(--glow2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+.badge{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.05);border:1px solid rgba(0,212,255,.2);border-radius:100px;padding:5px 12px;font-size:.7rem;color:var(--muted);}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);animation:dp 1.8s infinite;}
+.dot.warn{background:var(--warn);box-shadow:0 0 12px var(--warn);animation:dp .4s infinite;}
+.dot.loading{background:#ffb300;box-shadow:0 0 8px #ffb300;animation:dp .8s infinite;}
+.dot.off{background:var(--muted);box-shadow:none;animation:none;}
+@keyframes dp{0%,100%{opacity:1;}50%{opacity:.3;}}
+.center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;gap:16px;pointer-events:none;}
+.sonar{position:relative;width:140px;height:140px;display:flex;align-items:center;justify-content:center;}
+.ring{position:absolute;inset:0;border-radius:50%;border:1.5px solid var(--glow);opacity:0;animation:rp 2.4s infinite ease-out;}
+.ring:nth-child(2){animation-delay:.6s;}.ring:nth-child(3){animation-delay:1.2s;}.ring:nth-child(4){animation-delay:1.8s;}
+@keyframes rp{0%{transform:scale(.3);opacity:.9;}100%{transform:scale(1.8);opacity:0;}}
+.sonar.danger .ring{border-color:var(--warn);animation-duration:.6s;}
+.sonar.ok .ring{border-color:var(--ok);}
+.core{position:relative;z-index:2;width:82px;height:82px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#152536,#04060d);border:1.5px solid rgba(0,212,255,.3);display:flex;align-items:center;justify-content:center;font-size:2rem;}
+.card{width:100%;max-width:500px;background:rgba(4,6,13,.78);border:1px solid rgba(0,212,255,.15);border-radius:18px;padding:14px 16px;backdrop-filter:blur(20px);min-height:80px;display:flex;align-items:center;gap:10px;transition:border-color .3s;}
+.card.danger{border-color:rgba(255,59,59,.55);}
+.card.ok{border-color:rgba(0,230,118,.4);}
+#txt{font-size:1.05rem;line-height:1.7;flex:1;}
+#txt.danger{color:var(--warn);font-weight:700;}
+#txt.ok{color:var(--ok);}
+.waves{display:flex;align-items:flex-end;gap:3px;height:20px;opacity:0;transition:opacity .3s;flex-shrink:0;}
+.waves.on{opacity:1;}
+.w{width:3px;border-radius:2px;background:var(--glow);}
+.w:nth-child(1){height:5px;animation:wv .7s 0s infinite alternate ease-in-out;}
+.w:nth-child(2){height:12px;animation:wv .7s .1s infinite alternate ease-in-out;}
+.w:nth-child(3){height:18px;animation:wv .7s .2s infinite alternate ease-in-out;}
+.w:nth-child(4){height:12px;animation:wv .7s .3s infinite alternate ease-in-out;}
+.w:nth-child(5){height:6px;animation:wv .7s .4s infinite alternate ease-in-out;}
+@keyframes wv{from{transform:scaleY(.3);}to{transform:scaleY(1);}}
+.scanline{position:fixed;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--glow),transparent);z-index:10;opacity:0;}
+.scanline.on{opacity:1;animation:sl 1.4s infinite linear;}
+@keyframes sl{0%{transform:translateX(-100%);}100%{transform:translateX(100%);}}
+#banner{position:fixed;top:70px;left:50%;transform:translateX(-50%);background:rgba(255,59,59,.2);border:1px solid rgba(255,59,59,.6);border-radius:100px;padding:5px 18px;font-size:.78rem;color:var(--warn);white-space:nowrap;z-index:9;backdrop-filter:blur(8px);display:none;}
+#banner.on{display:block;}
+#loadScreen{position:fixed;inset:0;background:var(--deep);z-index:300;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;}
+#loadScreen.gone{display:none;}
+.load-logo{font-size:3rem;font-weight:900;background:linear-gradient(135deg,var(--glow),var(--glow2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+.load-bar-wrap{width:260px;height:4px;background:rgba(255,255,255,.1);border-radius:4px;overflow:hidden;}
+.load-bar{height:100%;width:0%;background:linear-gradient(90deg,var(--glow),var(--glow2));border-radius:4px;transition:width .4s ease;}
+.load-msg{color:var(--muted);font-size:.88rem;text-align:center;}
+.setup{position:fixed;inset:0;background:var(--deep);z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px;gap:18px;}
+.setup.gone{display:none;}
+.stitle{font-size:2rem;font-weight:900;background:linear-gradient(135deg,var(--glow),var(--glow2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+.ssub{color:var(--muted);font-size:.85rem;text-align:center;line-height:1.7;}
+.sinput{width:100%;background:rgba(255,255,255,.06);border:1px solid rgba(0,212,255,.25);border-radius:12px;padding:14px 16px;color:var(--text);font-family:'Tajawal',sans-serif;font-size:.9rem;outline:none;direction:ltr;text-align:left;}
+.sinput:focus{border-color:var(--glow);}
+.sbtn{width:100%;background:linear-gradient(135deg,var(--glow),var(--glow2));border:none;border-radius:14px;padding:15px;color:#fff;font-family:'Tajawal',sans-serif;font-size:1rem;font-weight:700;cursor:pointer;pointer-events:all;}
+.sbtn.green{background:linear-gradient(135deg,#00c853,#1b5e20);}
+.snote{font-size:.72rem;color:var(--muted);text-align:center;line-height:1.6;}
+.bottom{width:100%;display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:all;}
+.mic{width:66px;height:66px;border-radius:50%;background:linear-gradient(135deg,var(--glow),var(--glow2));border:none;display:flex;align-items:center;justify-content:center;font-size:1.6rem;box-shadow:0 0 28px rgba(0,212,255,.3);cursor:pointer;transition:transform .12s;}
+.mic:active{transform:scale(.88);}
+.hint{font-size:.73rem;color:var(--muted);text-align:center;}
+</style>
+</head>
+<body>
+
+<div id="loadScreen">
+  <div class="load-logo">👁️ عيني</div>
+  <div class="load-bar-wrap"><div class="load-bar" id="loadBar"></div></div>
+  <div class="load-msg" id="loadMsg">جاري تحميل نظام الكشف...</div>
+</div>
+
+<div class="setup gone" id="setup">
+  <div class="stitle">👁️ عيني</div>
+  <div class="ssub">الكشف عن العوائق يعمل بدون إنترنت<br>أدخل مفتاح API لتفعيل قراءة الفلوس والتنقل الذكي</div>
+  <input class="sinput" id="apiKey" type="password" placeholder="sk-ant-api... (اختياري)" dir="ltr" autocomplete="off">
+  <button class="sbtn green" onclick="saveKey(true)">ابدأ مع المفتاح (كل المميزات)</button>
+  <button class="sbtn" onclick="saveKey(false)">ابدأ بدون مفتاح (كشف العوائق فقط)</button>
+  <div class="snote">المفتاح من console.anthropic.com<br>كشف العوائق والأشخاص والسيارات يعمل بدون مفتاح</div>
+</div>
+
+<video id="video" autoplay playsinline muted></video>
+<canvas id="canvas"></canvas>
+<div class="scanline" id="scanline"></div>
+<div id="banner">⚠️ عائق</div>
+
+<div class="overlay">
+  <div class="topbar">
+    <div class="logo">عيني 👁️</div>
+    <div class="badge">
+      <div class="dot loading" id="dot"></div>
+      <span id="modeSpan">يحمّل...</span>
+    </div>
+  </div>
+  <div class="center">
+    <div class="sonar" id="sonar">
+      <div class="ring"></div><div class="ring"></div>
+      <div class="ring"></div><div class="ring"></div>
+      <div class="core" id="core">👁️</div>
+    </div>
+    <div class="card" id="card">
+      <div class="waves" id="waves">
+        <div class="w"></div><div class="w"></div><div class="w"></div>
+        <div class="w"></div><div class="w"></div>
+      </div>
+      <div id="txt">جاري تحميل الذكاء الاصطناعي المحلي...</div>
+    </div>
+  </div>
+  <div class="bottom">
+    <button class="mic" id="micBtn" onclick="stopSpeak()">🎙️</button>
+    <div class="hint">الكشف التلقائي شغال · اضغط لإيقاف الكلام</div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════ STATE ═══════════════════
+let KEY = '';
+let tfModel = null;
+let camStream = null;
+let recog = null;
+const synth = window.speechSynthesis;
+let voices = [];
+let speaking = false;
+let ocrBusy = false, claudeBusy = false;
+let lastSpoken = '', lastObKey = '', lastObTime = 0;
+let dangerStreak = 0, clearStreak = 0;
+let lastOcrText = '', lastOcrTime = 0;
+let ocrWorker = null;
+let personSeenTime = 0;
+const TEXT_CLASSES = new Set(['book','cell phone','laptop','tv','remote','keyboard','stop sign','traffic light']);
+
+// Arabic translation for COCO-SSD classes
+const AR = {
+  person:'شخص',bird:'طائر',cat:'قطة',dog:'كلب',horse:'حصان',
+  sheep:'خروف',cow:'بقرة',elephant:'فيل',bear:'دب',
+  zebra:'حمار وحشي',giraffe:'زرافة',
+  car:'سيارة',motorcycle:'موتوسيكل',airplane:'طيارة',
+  bus:'أتوبيس',train:'قطار',truck:'شاحنة',boat:'قارب',
+  bicycle:'دراجة',
+  'traffic light':'إشارة مرور','stop sign':'لافتة قف',
+  bench:'بنش',chair:'كرسي',couch:'أريكة',
+  'dining table':'ترابيزة',bed:'سرير',
+  backpack:'شنطة ظهر',umbrella:'شمسية',
+  'cell phone':'موبايل',laptop:'لاب توب',
+  bottle:'زجاجة',cup:'كوب',
+  banana:'موز',apple:'تفاح',orange:'برتقال',
+  sandwich:'ساندوتش',pizza:'بيتزا',cake:'كيك',
+  carrot:'جزر',broccoli:'بروكلي',
+  book:'كتاب',clock:'ساعة',vase:'إزهرية',
+  scissors:'مقص',knife:'سكينة',fork:'شوكة',spoon:'معلقة',
+  bowl:'طبق',
+  refrigerator:'ثلاجة',oven:'فرن',microwave:'ميكروويف',
+  sink:'حوض',toilet:'تواليت',
+  tv:'تلفزيون',remote:'ريموت',keyboard:'كيبورد',mouse:'ماوس',
+  'potted plant':'نبتة','teddy bear':'دمية',
+  suitcase:'شنطة سفر',handbag:'شنطة يد',tie:'كرافتة',
+  'sports ball':'كرة',kite:'طيارة ورق',
+  skateboard:'سكيت بورد',surfboard:'لوح تزلج',
+  'wine glass':'كأس','hot dog':'هوت دوج',donut:'دونات',
+  'fire hydrant':'صنبور إطفاء','parking meter':'عداد صف',
+  'baseball bat':'مضرب','tennis racket':'مضرب تنس',
+  snowboard:'لوح ثلج',skis:'سكي',frisbee:'فريزبي',
+  toothbrush:'فرشاة أسنان','hair drier':'مجفف شعر',
+  toaster:'توستر'
+};
+
+const DANGER = new Set([
+  'person','cat','dog','horse','bird','cow','elephant','bear',
+  'sheep','zebra','giraffe','car','motorcycle','bus','truck',
+  'train','bicycle','skateboard','surfboard'
+]);
+
+function toAr(c){ return AR[c] || c; }
+
+// ═══════════════════ LOAD ═══════════════════
+function setLoad(p,m){
+  document.getElementById('loadBar').style.width=p+'%';
+  document.getElementById('loadMsg').textContent=m;
+}
+
+window.addEventListener('load', async ()=>{
+  loadVoices();
+  const k = localStorage.getItem('ek');
+  if(k) KEY = k;
+
+  setLoad(10,'تشغيل الكاميرا...');
+  await startCam();
+
+  setLoad(25,'تحميل نموذج الذكاء الاصطناعي المحلي...');
+  try{
+    tfModel = await cocoSsd.load();
+    setLoad(90,'النموذج جاهز!');
+  }catch(e){
+    setLoad(90,'خطأ في تحميل النموذج - '+e.message);
+    console.error('TF load error:',e);
+  }
+
+  setLoad(100,'جاهز!');
+  await new Promise(r=>setTimeout(r,500));
+  document.getElementById('loadScreen').classList.add('gone');
+
+  if(!k){
+    document.getElementById('setup').classList.remove('gone');
+  } else {
+    startSystem();
+  }
+});
+
+function saveKey(withKey){
+  if(withKey){
+    const k = document.getElementById('apiKey').value.trim();
+    if(k && k.startsWith('sk-')){ KEY=k; localStorage.setItem('ek',k); }
+  }
+  document.getElementById('setup').classList.add('gone');
+  startSystem();
+}
+
+async function startSystem(){
+  initSpeech();
+  document.getElementById('scanline').classList.add('on');
+  setDot('ok'); setMode('كشف مستمر');
+  speak('تم التشغيل. الكاميرا شغالة وبكشف العوائق والنصوص باستمرار.');
+  startDetect();
+  try{
+    ocrWorker = await Tesseract.createWorker('ara+eng',1,{logger:()=>{}});
+  }catch(e){ ocrWorker=null; }
+  setInterval(runOCR, 2500);
+  if(KEY) setInterval(runClaudeScan, 5000);
+}
+
+// ═══════════════════ CAMERA ═══════════════════
+async function startCam(){
+  const opts=[
+    {video:{facingMode:{exact:'environment'},width:{ideal:1280},height:{ideal:720}}},
+    {video:{facingMode:'environment'}},
+    {video:{width:{ideal:1280}}},
+    {video:true}
+  ];
+  for(const o of opts){
+    try{
+      camStream=await navigator.mediaDevices.getUserMedia(o);
+      const v=document.getElementById('video');
+      v.srcObject=camStream;
+      await new Promise(r=>{v.onloadedmetadata=r;});
+      return true;
+    }catch(e){}
+  }
+  return false;
+}
+
+// ═══════════════════ TENSORFLOW DETECTION LOOP ═══════════════════
+function startDetect(){
+  const video=document.getElementById('video');
+  const canvas=document.getElementById('canvas');
+  const ctx=canvas.getContext('2d');
+
+  async function loop(){
+    if(video.readyState >= 2){
+      canvas.width=video.videoWidth||640;
+      canvas.height=video.videoHeight||480;
+      ctx.drawImage(video,0,0);
+    }
+
+    if(tfModel && video.readyState===4){
+      let preds=[];
+      try{ preds=await tfModel.detect(video); }catch(e){}
+      drawBoxes(ctx,preds,canvas.width,canvas.height,video);
+      if(!speaking) processDetections(preds,canvas.width,canvas.height);
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+}
+
+function drawBoxes(ctx,preds,W,H,video){
+  ctx.clearRect(0,0,W,H);
+  ctx.drawImage(video,0,0,W,H);
+  preds.forEach(p=>{
+    if(p.score<0.5) return;
+    const [x,y,w,h]=p.bbox;
+    const danger=DANGER.has(p.class);
+    ctx.strokeStyle=danger?'#ff3b3b':'#00d4ff';
+    ctx.lineWidth=3;
+    ctx.strokeRect(x,y,w,h);
+    const label=toAr(p.class)+' '+Math.round(p.score*100)+'%';
+    ctx.fillStyle=danger?'rgba(255,59,59,.85)':'rgba(0,212,255,.85)';
+    const tw=ctx.measureText(label).width+16;
+    ctx.fillRect(x,Math.max(0,y-32),tw,30);
+    ctx.fillStyle='#fff';
+    ctx.font='bold 16px Tajawal,Arial';
+    ctx.fillText(label,x+8,Math.max(16,y-8));
+  });
+}
+
+function processDetections(preds,W,H){
+  const valid=preds.filter(p=>p.score>0.55);
+
+  if(valid.length===0){
+    clearStreak++;
+    dangerStreak=0;
+    if(clearStreak===10){
+      const msg='الطريق واضح';
+      if(msg!==lastSpoken){
+        lastSpoken=msg;
+        setSonar('ok'); setDot('ok'); hideBanner(); setTxtOk(msg); speak(msg);
+      }
+    } else if(clearStreak>10){ setSonar('ok'); setDot('ok'); hideBanner(); }
+    return;
+  }
+
+  clearStreak=0; dangerStreak++;
+
+  // Pick the most important / closest object
+  const frameArea=W*H;
+  let best=null, bestScore=-1;
+  for(const p of valid){
+    const [x,y,w,h]=p.bbox;
+    const relArea=(w*h)/frameArea;
+    const weight=DANGER.has(p.class)?2:1;
+    const sc=relArea*weight*p.score;
+    if(sc>bestScore){bestScore=sc;best=p;}
+  }
+  if(!best) return;
+
+  const [bx,by,bw,bh]=best.bbox;
+  const relArea=(bw*bh)/frameArea;
+  const cx=bx+bw/2;
+  const relX=cx/W;
+
+  // Distance estimation
+  let distM, distTxt;
+  if(relArea>0.35){distM=0.5;distTxt='قريب جداً!';}
+  else if(relArea>0.15){distM=1;distTxt='متر تقريباً';}
+  else if(relArea>0.06){distM=2;distTxt='مترين تقريباً';}
+  else if(relArea>0.02){distM=3.5;distTxt='٣ إلى ٤ أمتار';}
+  else{distM=6;distTxt='بعيد';}
+
+  // Direction
+  let dir;
+  if(relX<0.3) dir='على يسارك';
+  else if(relX>0.7) dir='على يمينك';
+  else dir='أمامك مباشرة';
+
+  // Steps (avg 0.7m per step)
+  const steps=Math.max(1,Math.round(distM/0.7));
+
+  // Avoidance
+  let avoid;
+  if(relX<0.35) avoid='امشِ يمين';
+  else if(relX>0.65) avoid='امشِ يسار';
+  else if(distM<1) avoid='توقف!';
+  else avoid='تمهل';
+
+  const nameAr=toAr(best.class);
+  const obKey=best.class+'_'+dir;
+  const now=Date.now();
+
+  // Only speak if: new object type/direction OR >3.5s since last alert AND still close
+  const shouldSpeak=(obKey!==lastObKey)||(now-lastObTime>3500&&distM<=2.5);
+
+  if(shouldSpeak){
+    lastObKey=obKey; lastObTime=now;
+
+    // If it's a person → trigger Claude immediately for clothing/color description
+    if(best.class==='person' && KEY && !claudeBusy){
+      const pNow=Date.now();
+      if(pNow-personSeenTime>6000){
+        personSeenTime=pNow;
+        // Speak basic alert first, then Claude will add clothing details
+        const basicMsg=`تنبيه! شخص ${dir}، ${distTxt}`;
+        lastSpoken=basicMsg; setSonar('danger'); setDot('warn');
+        setTxtDanger(basicMsg); showBanner(`⚠️ شخص — ${distTxt}`);
+        speak(basicMsg);
+        // Then get clothing/color description
+        setTimeout(()=>describePersonNow(), 1200);
+        return;
+      }
+    }
+
+    // If it's a text-bearing object (book, phone, sign) → trigger OCR immediately
+    if(TEXT_CLASSES.has(best.class) && !ocrBusy){
+      setTimeout(()=>runOCR(), 300);
+    }
+
+    const msg=`تنبيه! ${nameAr} ${dir}، ${distTxt}، ${steps} خطوات. ${avoid}`;
+    lastSpoken=msg;
+    setSonar('danger'); setDot('warn');
+    setTxtDanger(msg);
+    showBanner(`⚠️ ${nameAr} — ${distTxt}`);
+    speak(msg);
+  }
+}
+
+// ─── Describe person clothing & colors immediately when person detected ───
+async function describePersonNow(){
+  if(!KEY||claudeBusy) return;
+  claudeBusy=true;
+  try{
+    const v=document.getElementById('video');
+    const c=document.createElement('canvas');
+    c.width=640; c.height=480;
+    c.getContext('2d').drawImage(v,0,0,640,480);
+    const frame=c.toDataURL('image/jpeg',0.78).split(',')[1];
+    const r=await fetch('https://api.anthropic.com/v1/messages',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-api-key':KEY,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-haiku-4-5-20251001',max_tokens:200,messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:frame}},
+        {type:'text',text:'صف الشخص أو الأشخاص في الصورة بجملة واحدة فقط بالعربية: الجنس، العمر التقريبي، ألوان ملابسه بالتفصيل (مثال: رجل شاب لابس تيشيرت أبيض وبنطلون أزرق). لا تضيف أي شيء آخر.'}
+      ]}]})
+    });
+    const d=await r.json();
+    const ans=d.content?.[0]?.text?.trim();
+    if(ans && !speaking){lastSpoken=ans; setTxt(ans); speak(ans);}
+  }catch(e){}
+  claudeBusy=false;
+}
+
+// ═══════════════════ OCR (Tesseract - Local, Auto) ═══════════════════
+async function runOCR(){
+  if(ocrBusy) return;
+  // Don't interrupt obstacle warnings but read after speaking finishes
+  if(dangerStreak > 0) return; // obstacle has priority
+  ocrBusy=true;
+  try{
+    const v=document.getElementById('video');
+    const c=document.createElement('canvas');
+    c.width=800; c.height=600;
+    const ctx=c.getContext('2d');
+    // Enhance contrast for better OCR
+    ctx.filter='contrast(1.4) brightness(1.1)';
+    ctx.drawImage(v,0,0,800,600);
+    ctx.filter='none';
+
+    let text='';
+    if(ocrWorker){
+      const r=await ocrWorker.recognize(c);
+      text=r.data.text;
+    } else {
+      const r=await Tesseract.recognize(c,'ara+eng',{logger:()=>{}});
+      text=r.data.text;
+    }
+
+    // Clean up text
+    text=text.trim().replace(/[\n\r]+/g,' ').replace(/\s+/g,' ');
+
+    // Filter noise: must have actual meaningful chars
+    const meaningful=text.replace(/[\s\d\.,!؟،]/g,'');
+    if(meaningful.length < 3){ ocrBusy=false; return; }
+
+    // Only speak if text changed significantly from last time
+    const now=Date.now();
+    const textChanged=levenshtein(text,lastOcrText)>5;
+    const enoughTimePassed=now-lastOcrTime>5000;
+
+    if(textChanged && enoughTimePassed){
+      lastOcrText=text;
+      lastOcrTime=now;
+      const msg='مكتوب: '+text;
+      lastSpoken=msg;
+      setTxt(msg);
+      speak(msg);
+    }
+  }catch(e){}
+  ocrBusy=false;
+}
+
+// Simple Levenshtein distance for text change detection
+function levenshtein(a,b){
+  if(a===b)return 0;
+  if(!a.length)return b.length;
+  if(!b.length)return a.length;
+  const m=[];
+  for(let i=0;i<=b.length;i++)m[i]=[i];
+  for(let j=0;j<=a.length;j++)m[0][j]=j;
+  for(let i=1;i<=b.length;i++)
+    for(let j=1;j<=a.length;j++)
+      m[i][j]=b[i-1]===a[j-1]?m[i-1][j-1]:1+Math.min(m[i-1][j-1],m[i][j-1],m[i-1][j]);
+  return m[b.length][a.length];
+}
+
+// ═══════════════════ CLAUDE FULL SCENE SCAN (Colors, People, Money, Food) ═══════════════════
+let lastClaudeDesc = '';
+let lastClaudeTime = 0;
+
+async function runClaudeScan(){
+  if(!KEY||claudeBusy||speaking) return;
+  if(dangerStreak>0) return; // obstacle has priority
+  claudeBusy=true;
+  let frame;
+  try{
+    const v=document.getElementById('video');
+    const c=document.createElement('canvas');
+    c.width=640;c.height=480;
+    c.getContext('2d').drawImage(v,0,0,640,480);
+    frame=c.toDataURL('image/jpeg',0.72).split(',')[1];
+  }catch(e){claudeBusy=false;return;}
+
+  const prompt=`افحص الصورة بدقة وأعد JSON فقط بهذا الشكل:
+{
+  "has_person": false,
+  "person_desc": "",
+  "colors_desc": "",
+  "money": false,
+  "money_amount": "",
+  "money_currency": "",
+  "food_vegs_fruits": "",
+  "scene_brief": ""
+}
+
+قواعد صارمة:
+- has_person: true لو في شخص أو أشخاص
+- person_desc: وصف كامل للشخص: الجنس، العمر التقريبي، لون ملابسه (قميص أحمر، بنطلون أزرق إلخ)، لو في أكثر من شخص صفهم
+- colors_desc: وصف الألوان الرئيسية المهيمنة في المشهد (الجدار أصفر، الأرضية رمادية إلخ)
+- money: true فقط لو في ورقة نقدية أو عملة معدنية واضحة
+- money_amount: الفئة كرقم
+- money_currency: العملة (جنيه مصري / ريال / دولار / يورو)
+- food_vegs_fruits: أسماء الأكل أو الخضار أو الفاكهة المرئية
+- scene_brief: جملة واحدة مختصرة جداً تصف المشهد
+
+JSON فقط بلا أي نص آخر.`;
+
+  try{
+    const r=await fetch('https://api.anthropic.com/v1/messages',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-api-key':KEY,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-haiku-4-5-20251001',max_tokens:350,messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:frame}},
+        {type:'text',text:prompt}
+      ]}]})
+    });
+    const d=await r.json();
+    const raw=d.content?.[0]?.text||'';
+    let data;
+    try{data=JSON.parse(raw.replace(/```json|```/g,'').trim());}catch(e){claudeBusy=false;return;}
+
+    const now=Date.now();
+
+    // Priority 1: Money
+    if(data.money && data.money_amount && !speaking){
+      const msg='فلوس: '+data.money_amount+' '+(data.money_currency||'');
+      if(msg.trim()!==lastSpoken){lastSpoken=msg.trim();lastClaudeDesc=msg;lastClaudeTime=now;setTxt(msg);speak(msg);claudeBusy=false;return;}
+    }
+
+    // Priority 2: Person with color description
+    if(data.has_person && data.person_desc && data.person_desc.trim() && !speaking){
+      const msg=data.person_desc.trim();
+      if(msg!==lastClaudeDesc && (now-lastClaudeTime)>6000){
+        lastClaudeDesc=msg; lastClaudeTime=now;
+        lastSpoken=msg; setTxt(msg); speak(msg); claudeBusy=false; return;
+      }
+    }
+
+    // Priority 3: Colors in scene
+    if(data.colors_desc && data.colors_desc.trim() && !speaking){
+      const msg=data.colors_desc.trim();
+      if(msg!==lastClaudeDesc && (now-lastClaudeTime)>8000){
+        lastClaudeDesc=msg; lastClaudeTime=now;
+        lastSpoken=msg; setTxt(msg); speak(msg); claudeBusy=false; return;
+      }
+    }
+
+    // Priority 4: Food/veg/fruit
+    if(data.food_vegs_fruits && data.food_vegs_fruits.trim() && !speaking){
+      const msg='أمامك: '+data.food_vegs_fruits;
+      if(msg!==lastSpoken){lastSpoken=msg;lastClaudeDesc=msg;lastClaudeTime=now;setTxt(msg);speak(msg);claudeBusy=false;return;}
+    }
+
+  }catch(e){ console.error(e); }
+  claudeBusy=false;
+}
+
+// ═══════════════════ VOICE RECOGNITION (Continuous) ═══════════════════
+function initSpeech(){
+  loadVoices();
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR)return;
+  recog=new SR();
+  recog.continuous=true;
+  recog.interimResults=false;
+  recog.lang='ar-EG';
+  recog.onresult=e=>{
+    const t=e.results[e.results.length-1][0].transcript.trim();
+    if(t)handleCmd(t);
+  };
+  recog.onerror=e=>{ if(e.error==='not-allowed')speak('يرجى السماح بالوصول للميكروفون'); };
+  recog.onend=()=>{ try{recog.start();}catch(e){} };
+  try{recog.start();}catch(e){}
+}
+
+async function handleCmd(text){
+  const low=text.toLowerCase();
+
+  if(/عيد|كرر|مش سمعت|قله تاني|repeat|again/.test(low)){
+    speak(lastSpoken||'لم أقل شيئاً بعد'); return;
+  }
+  if(/انا فين|أنا فين|فين انا|where am i|موقعي|اين انا/.test(low)){
+    whereAmI(); return;
+  }
+  const navRe=/(?:وديني|روحني|خدني|ارشدني|ابعتني|اريد الذهاب (?:الى|إلى)|خذني (?:الى|إلى)|أقرب)\s+(.+)/i;
+  const nm=text.match(navRe);
+  if(nm&&nm[1]){navigateTo(nm[1].trim());return;}
+  if(/وديني|روحني|خدني|ارشدني|اريد الذهاب|خذني|أقرب/.test(low)){
+    const dest=text.replace(/وديني|روحني|خدني|ارشدني|اريد الذهاب الى|خذني الى|اريد الذهاب إلى|خذني إلى|أقرب/gi,'').trim();
+    if(dest.length>1){navigateTo(dest);return;}
+    speak('قولي اسم المكان'); return;
+  }
+  if(/صوّر|صور|في إيه|في ايه|وصف|ما أمامي|ايش قدامي/.test(low)){
+    await describeNow(); return;
+  }
+  if(/اقرأ|اقرا|read|النص/.test(low)){
+    await runOCR(); return;
+  }
+  if(KEY) await askClaude(text);
+}
+
+// ═══════════════════ CLAUDE FULL DESCRIBE ═══════════════════
+async function describeNow(){
+  if(!KEY){speak('هذه الميزة تحتاج مفتاح API');return;}
+  setTxt('بوصف المشهد...');
+  try{
+    const v=document.getElementById('video');
+    const c=document.createElement('canvas');
+    c.width=640;c.height=480;
+    c.getContext('2d').drawImage(v,0,0,640,480);
+    const frame=c.toDataURL('image/jpeg',0.85).split(',')[1];
+    const r=await fetch('https://api.anthropic.com/v1/messages',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-api-key':KEY,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-haiku-4-5-20251001',max_tokens:400,messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:frame}},
+        {type:'text',text:'أنت مساعد بصري للمكفوفين. صف ما تراه في 3 جمل قصيرة بالعربية:\n1. ما الذي يوجد أمام الشخص\n2. أي عوائق أو مخاطر\n3. أي نصوص أو ألوان أو أكل أو فلوس'}
+      ]}]})
+    });
+    const d=await r.json();
+    const ans=d.content?.[0]?.text;
+    if(ans){lastSpoken=ans;speak(ans);}
+  }catch(e){speak('خطأ في الاتصال');}
+}
+
+async function askClaude(q){
+  setTxt('بفكر...');
+  try{
+    const v=document.getElementById('video');
+    const c=document.createElement('canvas');
+    c.width=640;c.height=480;
+    c.getContext('2d').drawImage(v,0,0,640,480);
+    const frame=c.toDataURL('image/jpeg',0.8).split(',')[1];
+    const r=await fetch('https://api.anthropic.com/v1/messages',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-api-key':KEY,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-haiku-4-5-20251001',max_tokens:400,system:'أنت عيني، مساعد بصري للمكفوفين. أجب بنفس لغة السؤال، واضح ومختصر.',messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:frame}},
+        {type:'text',text:q}
+      ]}]})
+    });
+    const d=await r.json();
+    const ans=d.content?.[0]?.text;
+    if(ans){lastSpoken=ans;speak(ans);}
+  }catch(e){speak('خطأ في الاتصال');}
+}
+
+// ═══════════════════ NAVIGATION ═══════════════════
+// Navigation state
+let navWatchId = null;
+let navDestLat = 0, navDestLng = 0, navDestName = '';
+let lastNavAlert = 0;
+
+async function navigateTo(dest){
+  speak('لحظة، بدور على '+dest);
+  navigator.geolocation.getCurrentPosition(async pos=>{
+    const {latitude:lat,longitude:lng}=pos.coords;
+    try{
+      const res=await fetch('https://nominatim.openstreetmap.org/search?q='+encodeURIComponent(dest)+'&lat='+lat+'&lon='+lng+'&limit=1&format=json&accept-language=ar',{headers:{'User-Agent':'EyeniApp/2.0'}});
+      const places=await res.json();
+      if(places&&places[0]){
+        const p=places[0];
+        navDestLat=parseFloat(p.lat); navDestLng=parseFloat(p.lon);
+        navDestName=p.display_name.split(',')[0];
+        const distM=calcDist(lat,lng,navDestLat,navDestLng);
+        const bearing=calcBearing(lat,lng,navDestLat,navDestLng);
+        const dir=bearingAr(bearing);
+        const steps=Math.round(distM/0.75);
+        const distTxt=distM<1000?Math.round(distM)+' متر':(distM/1000).toFixed(1)+' كيلومتر';
+
+        // First announcement with step count
+        const msg=navDestName+'. على بُعد '+distTxt+'. امشِ '+steps+' خطوة ناحية '+dir+'. بتابع معك وبقولك كل خطوة.';
+        lastSpoken=msg; speak(msg);
+
+        // Start continuous GPS tracking with voice steps
+        if(navWatchId) navigator.geolocation.clearWatch(navWatchId);
+        navWatchId=navigator.geolocation.watchPosition(navUpdate,
+          ()=>{},
+          {enableHighAccuracy:true,maximumAge:2000,timeout:10000}
+        );
+
+        // Open maps in background
+        setTimeout(()=>window.open('https://www.google.com/maps/dir/'+lat+','+lng+'/'+navDestLat+','+navDestLng+'/?travelmode=walking','_blank'),2000);
+      } else {
+        speak('مش لاقي '+dest+'. بفتح الخريطة.');
+        window.open('https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(dest)+'&travelmode=walking','_blank');
+      }
+    }catch(e){
+      speak('بفتح الخريطة للوصول لـ '+dest);
+      window.open('https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(dest)+'&travelmode=walking','_blank');
+    }
+  },()=>speak('فعّل خدمة الموقع'),{enableHighAccuracy:true,timeout:8000});
+}
+
+function navUpdate(pos){
+  if(!navDestLat) return;
+  const now=Date.now();
+  if(now-lastNavAlert<4000) return; // Don't repeat too fast
+  lastNavAlert=now;
+
+  const {latitude:lat, longitude:lng}=pos.coords;
+  const distM=calcDist(lat,lng,navDestLat,navDestLng);
+
+  if(distM<15){
+    // Arrived!
+    speak('وصلت! أنت الآن عند '+navDestName);
+    navigator.geolocation.clearWatch(navWatchId);
+    navWatchId=null; navDestLat=0; navDestLng=0;
+    return;
+  }
+
+  const bearing=calcBearing(lat,lng,navDestLat,navDestLng);
+  const dir=bearingAr(bearing);
+  const steps=Math.round(distM/0.75);
+  const distTxt=distM<1000?Math.round(distM)+' متر':(distM/1000).toFixed(1)+' كيلومتر';
+
+  let msg;
+  if(distM<50)       msg='اقتربت! '+Math.round(distM)+' متر فقط. تابع ناحية '+dir;
+  else if(distM<200) msg=steps+' خطوة ناحية '+dir;
+  else               msg=distTxt+' باقية. استمر ناحية '+dir;
+
+  if(!speaking){ lastSpoken=msg; setTxt(msg); speak(msg); }
+}
+
+function whereAmI(){
+  speak('بحدد مكانك...');
+  navigator.geolocation?.getCurrentPosition(async pos=>{
+    const {latitude:lat,longitude:lng}=pos.coords;
+    try{
+      const r=await fetch('https://nominatim.openstreetmap.org/reverse?lat='+lat+'&lon='+lng+'&format=json&accept-language=ar');
+      const d=await r.json();
+      const a=d.address||{};
+      const parts=[a.road,a.suburb,a.city||a.town||a.village,a.country].filter(Boolean);
+      const msg='أنت في: '+parts.slice(0,3).join('، ');
+      lastSpoken=msg; speak(msg);
+    }catch(e){speak('خط عرض '+lat.toFixed(3)+' وخط طول '+lng.toFixed(3));}
+  },()=>speak('فعّل خدمة الموقع'));
+}
+
+function calcDist(a,b,c,d){const R=6371000,dL=(c-a)*Math.PI/180,dN=(d-b)*Math.PI/180,x=Math.sin(dL/2)**2+Math.cos(a*Math.PI/180)*Math.cos(c*Math.PI/180)*Math.sin(dN/2)**2;return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));}
+function calcBearing(a,b,c,d){const dL=(d-b)*Math.PI/180,y=Math.sin(dL)*Math.cos(c*Math.PI/180),x=Math.cos(a*Math.PI/180)*Math.sin(c*Math.PI/180)-Math.sin(a*Math.PI/180)*Math.cos(c*Math.PI/180)*Math.cos(dL);return(Math.atan2(y,x)*180/Math.PI+360)%360;}
+function bearingAr(b){if(b<22.5||b>=337.5)return'الشمال';if(b<67.5)return'الشمال الشرقي';if(b<112.5)return'الشرق';if(b<157.5)return'الجنوب الشرقي';if(b<202.5)return'الجنوب';if(b<247.5)return'الجنوب الغربي';if(b<292.5)return'الغرب';return'الشمال الغربي';}
+
+// ═══════════════════ SPEAK ═══════════════════
+function loadVoices(){voices=synth.getVoices();synth.onvoiceschanged=()=>{voices=synth.getVoices();};}
+
+function speak(text){
+  synth.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  const isAr=/[\u0600-\u06FF]/.test(text);
+  u.lang=isAr?'ar-EG':'en-US';
+  u.rate=0.92;   // أبطأ قليلاً عشان يكون أوضح
+  u.pitch=1.0;
+  u.volume=1.0;  // أقصى صوت
+  // Try to get best Arabic/English voice
+  let v=null;
+  if(isAr){
+    v=voices.find(x=>x.lang==='ar-EG')||
+      voices.find(x=>x.lang.startsWith('ar-'))||
+      voices.find(x=>x.lang.includes('ar'));
+  } else {
+    v=voices.find(x=>x.lang.startsWith('en-'))||
+      voices.find(x=>x.lang.includes('en'));
+  }
+  if(v) u.voice=v;
+  setTxt(text); speaking=true;
+  document.getElementById('waves').classList.add('on');
+  u.onend=u.onerror=()=>{speaking=false;document.getElementById('waves').classList.remove('on');};
+  synth.speak(u);
+  // Workaround for Chrome bug that sometimes cuts speech
+  setTimeout(()=>{ if(speaking && synth.paused) synth.resume(); }, 500);
+}
+
+function stopSpeak(){synth.cancel();speaking=false;document.getElementById('waves').classList.remove('on');}
+
+// ═══════════════════ UI ═══════════════════
+function setTxt(t){const e=document.getElementById('txt');e.textContent=t;e.className='';document.getElementById('card').className='card';}
+function setTxtDanger(t){const e=document.getElementById('txt');e.textContent=t;e.className='danger';document.getElementById('card').className='card danger';}
+function setTxtOk(t){const e=document.getElementById('txt');e.textContent=t;e.className='ok';document.getElementById('card').className='card ok';}
+function setDot(s){document.getElementById('dot').className='dot'+(s==='warn'?' warn':s==='loading'?' loading':s==='off'?' off':'');}
+function setMode(t){document.getElementById('modeSpan').textContent=t;}
+function setSonar(s){document.getElementById('sonar').className='sonar'+(s?' '+s:'');document.getElementById('core').textContent=s==='danger'?'⚠️':s==='ok'?'✅':'👁️';}
+function showBanner(t){const b=document.getElementById('banner');b.textContent=t;b.classList.add('on');}
+function hideBanner(){document.getElementById('banner').classList.remove('on');}
+
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&recog)try{recog.start();}catch(e){};});
+</script>
+</body>
+</html>
